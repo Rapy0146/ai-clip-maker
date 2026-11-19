@@ -39,14 +39,107 @@ export interface Segment {
   end: number;
 }
 
-export type CropMode = "center" | "manual" | "fit_blur";
+export type CropMode = "center" | "manual" | "fit_blur" | "smart" | "face" | "speaker" | "split";
+
+/** Camera position over time (clip time, crop-window centre 0..1). */
+export interface CropKey {
+  t: number;
+  x: number;
+  y: number;
+}
 
 export interface CropSettings {
   mode: CropMode;
-  /** Center of the crop window, 0..1 */
+  /** Center of the crop window, 0..1 (static modes, and fallback). */
   x: number;
   y: number;
   zoom: number;
+  /** Tracking modes: chosen person (track id) for "face". */
+  trackId?: number | null;
+  /** Computed camera path for tracking modes. */
+  path?: CropKey[];
+  /** Split screen: two crop centres (top, bottom). */
+  split?: { top: { x: number; y: number }; bottom: { x: number; y: number }; zoom: number };
+  /** Movement smoothness 0 (snappy) .. 1 (very smooth). */
+  smoothness?: number;
+  /** Segments the face analysis was done for (re-analyse when they change). */
+  analyzedKey?: string;
+}
+
+/** A word of the clip's subtitles, in CLIP time. `k` = keyword. */
+export interface SubWord {
+  t: string;
+  s: number;
+  e: number;
+  k?: boolean;
+}
+
+export interface SubtitleStyle {
+  font: string;
+  size: number;
+  color: string;
+  highlightMode: "none" | "color" | "karaoke" | "keywords" | "box";
+  highlightColor: string;
+  keywordColor: string;
+  outlineColor: string;
+  outline: number;
+  shadowColor: string;
+  shadow: number;
+  box: boolean;
+  boxColor: string;
+  boxOpacity: number;
+  uppercase: boolean;
+  lineSpacing: number;
+  /** Vertical centre of the subtitle block, 0 (top) .. 1 (bottom). */
+  position: number;
+  maxWordsPerLine: number;
+  maxLines: number;
+  animation: "none" | "fade" | "pop" | "bounce";
+  /** "page" = whole phrase at once; "word" = words appear one by one. */
+  reveal: "page" | "word";
+  /** Appearance speed of words/animations, ms. */
+  revealMs: number;
+}
+
+export interface ClipSubtitles {
+  enabled: boolean;
+  presetId: string;
+  style: SubtitleStyle;
+  words: SubWord[];
+  /** Words edited by hand (not regenerated automatically). */
+  edited: boolean;
+}
+
+export type OverlayKind = "image" | "text" | "cta";
+
+export interface Overlay {
+  id: string;
+  kind: OverlayKind;
+  name: string;
+  /** image: PNG path in the project's branding folder */
+  src?: string;
+  srcW?: number;
+  srcH?: number;
+  text?: string;
+  font?: string;
+  fontSize?: number;
+  color?: string;
+  bg?: boolean;
+  bgColor?: string;
+  bgOpacity?: number;
+  uppercase?: boolean;
+  /** Centre position 0..1 of the 1080×1920 frame. */
+  x: number;
+  y: number;
+  /** image width as a fraction of frame width */
+  width: number;
+  opacity: number;
+  start: number;
+  /** null = until the end of the clip */
+  end: number | null;
+  fadeIn: number;
+  fadeOut: number;
+  animation: "none" | "fade" | "slide" | "pop";
 }
 
 export type ClipSource = "manual" | "timings" | "ai";
@@ -67,6 +160,8 @@ export interface Clip {
   highlight?: { id: string; description: string; reason: string; score: number; category: string };
   /** AI-generated titles / description / hashtags / hooks. */
   texts?: ClipTexts;
+  subtitles?: ClipSubtitles;
+  overlays?: Overlay[];
 }
 
 export interface Word {
@@ -217,7 +312,7 @@ export interface AppInfo {
   projectsDir: string;
   exportsDir: string;
   libraryDir: string;
-  capabilities: { tools: ToolStatus[]; h264Hw: boolean; hevcHw: boolean; aacAt: boolean };
+  capabilities: { tools: ToolStatus[]; h264Hw: boolean; hevcHw: boolean; aacAt: boolean; subtitles: boolean };
 }
 
 export type PerformanceMode = "fast" | "balanced" | "quality";

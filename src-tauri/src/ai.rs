@@ -515,6 +515,40 @@ pub async fn clip_texts(ctx: &JobCtx, llm: &Llm, transcript_text: &str, language
     Ok(t)
 }
 
+// ---------------------------------------------------------------- overlays
+
+/// Turn "show the banner at the bottom from 5 to 12 s" into placement values.
+pub async fn overlay_from_command(ctx: &JobCtx, llm: &Llm, command: &str, kind: &str, clip_duration: f64) -> Result<Value> {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "x": {"type": "number", "minimum": 0, "maximum": 1},
+            "y": {"type": "number", "minimum": 0, "maximum": 1},
+            "width": {"type": "number", "minimum": 0.05, "maximum": 1},
+            "start": {"type": "number", "minimum": 0},
+            "end": {"type": ["number", "null"]},
+            "opacity": {"type": "number", "minimum": 0.05, "maximum": 1},
+            "animation": {"type": "string", "enum": ["none", "fade", "slide", "pop"]},
+            "text": {"type": ["string", "null"]}
+        },
+        "required": ["x", "y", "width", "start", "end", "opacity", "animation", "text"],
+        "additionalProperties": false
+    });
+    let user = format!(
+        "A vertical 1080x1920 video clip lasts {clip_duration:.1} seconds. The user places a {kind} element (image banner/logo, or a text label / call-to-action button) and says:\n\
+         \"{command}\"\n\
+         Return the placement. Coordinates are the CENTRE of the element as fractions of the frame (x: 0 left … 1 right, y: 0 top … 1 bottom). \
+         Reference points: top-left corner x 0.18 y 0.08; top-right x 0.82 y 0.08; top-centre x 0.5 y 0.08; centre x 0.5 y 0.5; \
+         bottom-centre x 0.5 y 0.86 (above platform UI); bottom-left x 0.2 y 0.86; bottom-right x 0.8 y 0.86. \
+         width: fraction of frame width — logo/watermark ~0.2, banner ~0.8, button ~0.6 (keep the previous meaning if not mentioned). \
+         start/end in seconds; \"the whole clip\" → start 0, end null. opacity 1 unless asked (watermark ~0.5). \
+         animation: fade unless the user asks otherwise. text: only if the user dictates the label text, else null."
+    );
+    ctx.progress_msg(0.1, "AI размещает элемент…");
+    let v = llm.json(Some(ctx), "You convert placement instructions for video overlays into JSON. Answer only with JSON.", &user, &schema, 200).await?;
+    Ok(v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

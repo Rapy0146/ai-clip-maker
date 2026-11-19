@@ -418,6 +418,92 @@ pub async fn save_text_file(path: String, content: String) -> R<()> {
     std::fs::write(&p, content).map_err(|e| format!("Не удалось сохранить файл: {e}"))
 }
 
+// ---------- vertical reframing & branding ----------
+
+#[tauri::command]
+pub fn job_vision(mgr: State<'_, Arc<JobManager>>, project_id: String, clip_id: String, title: String, video_path: String, segments: Vec<export::Segment>, fps: f64) -> R<String> {
+    job_vision_impl(&mgr, project_id, clip_id, title, video_path, segments, fps)
+}
+
+pub fn job_vision_impl(mgr: &Arc<JobManager>, project_id: String, clip_id: String, title: String, video_path: String, segments: Vec<export::Segment>, fps: f64) -> R<String> {
+    paths::validate_id(&clip_id).map_err(err)?;
+    tools::require("vision-helper").map_err(err)?;
+    let spec = JobSpec { kind: "vision", title: format!("Поиск лиц: {title}"), project_id: Some(project_id.clone()), ref_id: Some(clip_id.clone()), lane: Lane::Heavy };
+    Ok(mgr.submit(spec, move |ctx| async move {
+        crate::vision::analyze_clip(&ctx, &PathBuf::from(video_path), &segments, fps.clamp(1.0, 15.0), &project_id, &clip_id).await
+    }))
+}
+
+#[tauri::command]
+pub async fn vision_load(project_id: String, clip_id: String) -> R<Option<Value>> {
+    crate::vision::load(&project_id, &clip_id).map_err(err)
+}
+
+/// Copy a picture into the project (as PNG, SVG rendered), return its info.
+#[tauri::command]
+pub async fn branding_import(project_id: String, path: String) -> R<Value> {
+    let src = PathBuf::from(&path);
+    if !src.is_file() {
+        return Err("Файл не найден".into());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let out = paths::project_dir(&project_id).map_err(err)?.join("branding").join(format!("{id}.png"));
+    let (w, h) = crate::vision::rasterize(&src, &out, None).await.map_err(err)?;
+    if w == 0 || h == 0 {
+        return Err("Не удалось прочитать изображение".into());
+    }
+    let name = src.file_stem().and_then(|s| s.to_str()).unwrap_or("image").to_string();
+    Ok(json!({ "path": out.display().to_string(), "w": w, "h": h, "name": name }))
+}
+
+/// Small JSON documents shared by all projects: subtitle styles, branding templates.
+#[tauri::command]
+pub async fn library_get(key: String) -> R<Value> {
+    paths::validate_id(&key).map_err(err)?;
+    let p = paths::library_dir().join(format!("{key}.json"));
+    Ok(std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null))
+}
+
+#[tauri::command]
+pub async fn library_set(key: String, value: Value) -> R<()> {
+    paths::validate_id(&key).map_err(err)?;
+    let p = paths::library_dir().join(format!("{key}.json"));
+    paths::write_atomic(&p, &serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?).map_err(err)
+}
+
+/// Copy a branding picture into the shared library (for templates).
+#[tauri::command]
+pub async fn library_store_image(path: String) -> R<String> {
+    let src = PathBuf::from(&path);
+    let dir = paths::library_dir().join("branding");
+    if src.starts_with(&dir) {
+        return Ok(path);
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let out = dir.join(format!("{}.png", uuid::Uuid::new_v4()));
+    std::fs::copy(&src, &out).map_err(|e| format!("Не удалось сохранить изображение: {e}"))?;
+    Ok(out.display().to_string())
+}
+
+/// "Put the banner in the top right corner for the whole clip" → overlay settings.
+#[tauri::command]
+pub fn job_overlay_ai(mgr: State<'_, Arc<JobManager>>, project_id: String, clip_id: String, command: String, kind: String, clip_duration: f64, ai: AiConfig) -> R<String> {
+    job_overlay_ai_impl(&mgr, project_id, clip_id, command, kind, clip_duration, ai)
+}
+
+pub fn job_overlay_ai_impl(mgr: &Arc<JobManager>, project_id: String, clip_id: String, command: String, kind: String, clip_duration: f64, ai: AiConfig) -> R<String> {
+    let llm = make_llm(&ai)?;
+    if command.trim().is_empty() {
+        return Err("Опишите, где и когда показать элемент".into());
+    }
+    let short: String = command.chars().take(40).collect();
+    let spec = JobSpec { kind: "overlay", title: format!("AI-размещение: {short}"), project_id: Some(project_id), ref_id: Some(clip_id), lane: Lane::Heavy };
+    Ok(mgr.submit(spec, move |ctx| async move {
+        let v = crate::ai::overlay_from_command(&ctx, &llm, &command, &kind, clip_duration).await?;
+        Ok(v)
+    }))
+}
+
 // ---------- jobs ----------
 
 #[tauri::command]

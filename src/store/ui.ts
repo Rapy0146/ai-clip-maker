@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { AppInfo, AppSettings } from "../lib/types";
 import { api } from "../lib/api";
 
-export type Route = "home" | "import" | "analysis" | "transcript" | "clips" | "editor" | "export" | "settings";
+export type Route = "home" | "import" | "analysis" | "transcript" | "clips" | "editor" | "subtitles" | "branding" | "export" | "settings";
 
 export interface Toast {
   id: number;

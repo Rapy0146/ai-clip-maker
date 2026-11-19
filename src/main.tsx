@@ -7,6 +7,7 @@ async function start() {
   if (import.meta.env.DEV && !(window as any).__TAURI_INTERNALS__) {
     (await import("./dev/bridgeShim")).installBridgeShim();
   }
+  (await import("./lib/fonts")).registerFonts();
   const { App } = await import("./App");
   createRoot(document.getElementById("root")!).render(
     <StrictMode>

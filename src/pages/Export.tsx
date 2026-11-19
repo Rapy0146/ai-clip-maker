@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Upload, FolderOpen, Play, FolderSearch, RotateCcw, X } from "lucide-react";
-import { api, errorText, fileUrl, type ExportSpec } from "../lib/api";
+import { api, errorText, fileUrl } from "../lib/api";
+import { buildExportSpec, isAnalysisStale } from "../lib/clipfx";
 import { EXPORT_PRESETS } from "../lib/presets";
-import { useProject, mediaById } from "../store/project";
+import { useProject } from "../store/project";
 import { useJobs, jobFor } from "../store/jobs";
 import { useUi, toast } from "../store/ui";
 import { formatBytes, formatDuration, segmentsDuration } from "../lib/time";
@@ -16,20 +17,6 @@ function outputDirFor(p: Project, exportsRoot: string, userDefault: string | nul
   if (p.exportSettings.outputDir) return p.exportSettings.outputDir;
   const safe = p.name.replace(/[/:\\]/g, "-").trim() || "Проект";
   return `${userDefault ?? exportsRoot}/${safe}`;
-}
-
-export function buildSpec(p: Project, c: Clip): ExportSpec {
-  const m = mediaById(p, c.mediaId)!;
-  const s = p.exportSettings;
-  return {
-    sourcePath: m.path,
-    sourceWidth: m.info.width,
-    sourceHeight: m.info.height,
-    hasAudio: m.info.hasAudio,
-    segments: c.segments,
-    crop: c.crop,
-    output: { width: s.width, height: s.height, fps: s.fps, codec: s.codec, videoBitrateKbps: s.videoBitrateKbps, audioBitrateKbps: s.audioBitrateKbps },
-  };
 }
 
 export function ExportPage() {
@@ -51,11 +38,13 @@ export function ExportPage() {
   const exportClips = async (clips: Clip[]) => {
     if (!outDir) return;
     let n = 0;
+    const stale = clips.filter(isAnalysisStale);
+    if (stale.length) toast(`Границы клипа изменились после анализа лиц: ${stale.map((c) => c.title).join(", ")}. Откройте клип в Редакторе и нажмите «Пересчитать», иначе камера может смотреть не туда.`, "info");
     for (const c of clips) {
       const idx = project.clips.indexOf(c) + 1;
       const stem = s.numberFiles ? `${String(idx).padStart(2, "0")} ${c.title}` : c.title;
       try {
-        await api.jobExport({ projectId: project.id, clipId: c.id, title: c.title, outputDir: outDir, fileStem: stem, spec: buildSpec(project, c) });
+        await api.jobExport({ projectId: project.id, clipId: c.id, title: c.title, outputDir: outDir, fileStem: stem, spec: buildExportSpec(project, c) });
         n++;
       } catch (e) {
         toast(`${c.title}: ${errorText(e)}`, "error");
@@ -156,6 +145,8 @@ export function ExportPage() {
   );
 }
 
+const CROP_LABEL: Record<string, string> = { center: "по центру", manual: "кадр вручную", fit_blur: "целиком + фон", smart: "умный кадр", face: "за лицом", speaker: "за говорящим", split: "разделённый экран" };
+
 function ExportRow({ clip, onExport, onPreview, canExport }: { clip: Clip; onExport: () => void; onPreview: (p: string) => void; canExport: boolean }) {
   const update = useProject((s) => s.update);
   const job = jobFor(useJobs((s) => s.jobs), clip.id, "export");
@@ -170,7 +161,7 @@ function ExportRow({ clip, onExport, onPreview, canExport }: { clip: Clip; onExp
       <Check on={clip.selected} onChange={(v) => update((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clip.id ? { ...c, selected: v } : c)) }), { silent: true })} />
       <div style={{ minWidth: 0 }}>
         <div className="ellipsis" style={{ fontWeight: 560 }}>{clip.title}</div>
-        <div className="faint small">{formatDuration(segmentsDuration(clip.segments))} · {clip.segments.length > 1 ? `${clip.segments.length} фрагмента · ` : ""}{clip.crop.mode === "fit_blur" ? "целиком + фон" : clip.crop.mode === "manual" ? "кадр вручную" : "по центру"}</div>
+        <div className="faint small">{formatDuration(segmentsDuration(clip.segments))} · {clip.segments.length > 1 ? `${clip.segments.length} фрагмента · ` : ""}{CROP_LABEL[clip.crop.mode] ?? clip.crop.mode}{clip.subtitles?.enabled ? " · субтитры" : ""}{clip.overlays?.length ? ` · элементов: ${clip.overlays.length}` : ""}</div>
       </div>
       <div>
         {active && job ? (

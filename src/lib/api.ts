@@ -17,6 +17,8 @@ export interface ExportSpec {
   hasAudio: boolean;
   segments: Segment[];
   crop: CropSettings;
+  ass?: string | null;
+  overlays?: { path: string; x: number; y: number; width: number; opacity: number; start: number; end: number; fadeIn: number; fadeOut: number; animation: string }[];
   output: {
     width: number;
     height: number;
@@ -74,6 +76,14 @@ export const api = {
   secretDelete: () => invoke<void>("secret_delete"),
   aiTest: (ai: AiConfig) => invoke<string>("ai_test", { ai }),
   saveTextFile: (path: string, content: string) => invoke<void>("save_text_file", { path, content }),
+
+  jobVision: (a: { projectId: string; clipId: string; title: string; videoPath: string; segments: Segment[]; fps: number }) => invoke<string>("job_vision", a),
+  visionLoad: (projectId: string, clipId: string) => invoke<any | null>("vision_load", { projectId, clipId }),
+  brandingImport: (projectId: string, path: string) => invoke<{ path: string; w: number; h: number; name: string }>("branding_import", { projectId, path }),
+  libraryGet: <T = any>(key: string) => invoke<T | null>("library_get", { key }),
+  librarySet: (key: string, value: unknown) => invoke<void>("library_set", { key, value }),
+  libraryStoreImage: (path: string) => invoke<string>("library_store_image", { path }),
+  jobOverlayAi: (a: { projectId: string; clipId: string; command: string; kind: string; clipDuration: number; ai: AiConfig }) => invoke<string>("job_overlay_ai", a),
 
   jobsList: () => invoke<JobInfo[]>("jobs_list"),
   jobPause: (id: string) => invoke<void>("job_pause", { id }),

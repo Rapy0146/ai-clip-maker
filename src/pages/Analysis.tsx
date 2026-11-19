@@ -14,7 +14,8 @@ import { formatTime, formatDuration } from "../lib/time";
 import { VideoPlayer, type PlayerHandle } from "../components/VideoPlayer";
 import { Check, ProgressBar, Seg, TimeInput } from "../components/ui";
 import { JobControls } from "../components/JobsPanel";
-import type { Highlight, MediaItem } from "../lib/types";
+import type { Clip, Highlight, MediaItem } from "../lib/types";
+import { makeSubtitles, startVision } from "../lib/clipfx";
 
 const ACTIVE = ["queued", "running", "paused"];
 
@@ -45,14 +46,19 @@ export function AnalysisPage() {
 
   const toClips = (list: Highlight[]) => {
     if (!list.length) return;
-    update((p) => {
-      const clips = list.map((h) => ({
+    // Automatic vertical framing (smart camera) + subtitles from the transcript.
+    const clips: Clip[] = list.map((h) => {
+      const c: Clip = {
         ...makeClip(media.id, [{ start: h.start, end: h.end }], h.clipTitle || h.title, "ai"),
         highlight: { id: h.id, description: h.description, reason: h.reason, score: h.score, category: h.category },
-      }));
-      return { ...p, clips: [...p.clips, ...clips], activeClipId: clips[0].id };
+      };
+      c.crop = { ...c.crop, mode: "smart" };
+      c.subtitles = makeSubtitles(c) ?? undefined;
+      return c;
     });
-    toast(list.length === 1 ? "Клип создан" : `Создано клипов: ${list.length}`, "success");
+    update((p) => ({ ...p, clips: [...p.clips, ...clips], activeClipId: clips[0].id }));
+    clips.forEach((c) => startVision(c));
+    toast(`${clips.length === 1 ? "Клип создан" : `Создано клипов: ${clips.length}`}: умный кадр и субтитры добавлены автоматически`, "success");
   };
 
   return (

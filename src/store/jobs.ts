@@ -7,6 +7,7 @@ import { useProject, patchMedia, patchClip } from "./project";
 import { toast } from "./ui";
 import { importFiles } from "../lib/importer";
 import { onAiJobDone, useModels } from "../lib/ai";
+import { onVisionDone, onOverlayAiDone } from "../lib/clipfx";
 
 interface JobsState {
   jobs: Record<string, JobInfo>;
@@ -51,6 +52,10 @@ function onStatusChange(j: JobInfo) {
     );
   } else if (["transcribe", "highlights", "search", "texts"].includes(j.kind)) {
     void onAiJobDone(j.kind, j.projectId, j.refId, j.result);
+  } else if (j.kind === "vision") {
+    void onVisionDone(j.projectId, j.refId);
+  } else if (j.kind === "overlay") {
+    onOverlayAiDone(j.id, j.result);
   } else if (j.kind === "model") {
     void useModels.getState().refresh();
   } else if (j.kind === "export") {

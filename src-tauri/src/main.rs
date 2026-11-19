@@ -14,6 +14,7 @@ mod models;
 mod paths;
 mod project;
 mod transcribe;
+mod vision;
 mod tools;
 mod youtube;
 
@@ -73,6 +74,13 @@ fn main() {
             commands::secret_delete,
             commands::ai_test,
             commands::save_text_file,
+            commands::job_vision,
+            commands::vision_load,
+            commands::branding_import,
+            commands::library_get,
+            commands::library_set,
+            commands::library_store_image,
+            commands::job_overlay_ai,
             commands::jobs_list,
             commands::job_pause,
             commands::job_resume,

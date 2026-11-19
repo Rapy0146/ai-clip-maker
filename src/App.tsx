@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Home, Download, Scissors, Clapperboard, Upload, Settings as SettingsIcon, Undo2, Redo2, ListChecks, Check as CheckIcon, Sparkles, FileText } from "lucide-react";
+import { Home, Download, Scissors, Clapperboard, Upload, Settings as SettingsIcon, Undo2, Redo2, ListChecks, Check as CheckIcon, Sparkles, FileText, Captions, Stamp } from "lucide-react";
 import { useUi, type Route, toast } from "./store/ui";
 import { useProject } from "./store/project";
 import { useJobs, activeJobs } from "./store/jobs";
@@ -16,6 +16,8 @@ import { ExportPage } from "./pages/Export";
 import { SettingsPage } from "./pages/Settings";
 import { AnalysisPage } from "./pages/Analysis";
 import { TranscriptPage } from "./pages/Transcript";
+import { SubtitlesPage } from "./pages/Subtitles";
+import { BrandingPage } from "./pages/Branding";
 
 const NAV: { id: Route; label: string; icon: typeof Home; needsProject: boolean }[] = [
   { id: "home", label: "Главная", icon: Home, needsProject: false },
@@ -24,6 +26,8 @@ const NAV: { id: Route; label: string; icon: typeof Home; needsProject: boolean 
   { id: "transcript", label: "Транскрипт", icon: FileText, needsProject: true },
   { id: "clips", label: "Клипы", icon: Scissors, needsProject: true },
   { id: "editor", label: "Редактор", icon: Clapperboard, needsProject: true },
+  { id: "subtitles", label: "Субтитры", icon: Captions, needsProject: true },
+  { id: "branding", label: "Брендинг", icon: Stamp, needsProject: true },
   { id: "export", label: "Экспорт", icon: Upload, needsProject: true },
 ];
 
@@ -86,7 +90,7 @@ export function App() {
   }, []);
 
   const page = !project && route !== "settings" ? <HomePage /> : {
-    home: <HomePage />, import: <ImportPage />, analysis: <AnalysisPage />, transcript: <TranscriptPage />, clips: <ClipsPage />, editor: <EditorPage />, export: <ExportPage />, settings: <SettingsPage />,
+    home: <HomePage />, import: <ImportPage />, analysis: <AnalysisPage />, transcript: <TranscriptPage />, clips: <ClipsPage />, editor: <EditorPage />, subtitles: <SubtitlesPage />, branding: <BrandingPage />, export: <ExportPage />, settings: <SettingsPage />,
   }[route];
 
   return (

@@ -37,6 +37,31 @@ pub fn find(name: &str) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+/// Bundled fonts for subtitles (resources/fonts).
+pub fn fonts_dir() -> Option<PathBuf> {
+    let mut c: Vec<PathBuf> = Vec::new();
+    if let Some(Some(bin)) = BUNDLED_BIN.get() {
+        if let Some(res) = bin.parent() {
+            c.push(res.join("fonts"));
+        }
+    }
+    #[cfg(debug_assertions)]
+    c.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/fonts")));
+    c.into_iter().find(|p| p.is_dir())
+}
+
+/// Does our ffmpeg have this filter? (cached)
+pub fn has_filter(name: &str) -> bool {
+    static FILTERS: OnceLock<String> = OnceLock::new();
+    let list = FILTERS.get_or_init(|| {
+        find("ffmpeg")
+            .and_then(|p| std::process::Command::new(p).args(["-hide_banner", "-filters"]).output().ok())
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .unwrap_or_default()
+    });
+    list.lines().any(|l| l.split_whitespace().nth(1) == Some(name))
+}
+
 pub fn require(name: &str) -> Result<PathBuf> {
     find(name).ok_or_else(|| anyhow!("Не найдена программа «{name}». Переустановите приложение или установите её через Homebrew."))
 }
@@ -73,6 +98,8 @@ pub struct Capabilities {
     pub h264_hw: bool,
     pub hevc_hw: bool,
     pub aac_at: bool,
+    /// FFmpeg can burn subtitles (libass).
+    pub subtitles: bool,
 }
 
 pub async fn capabilities() -> Capabilities {
@@ -83,6 +110,7 @@ pub async fn capabilities() -> Capabilities {
         ("yt-dlp", vec!["--version"]),
         ("whisper-cli", vec![]),
         ("llama-server", vec!["--version"]),
+        ("vision-helper", vec!["version"]),
     ] {
         let path = find(name);
         let version = match (&path, name) {
@@ -107,6 +135,7 @@ pub async fn capabilities() -> Capabilities {
         h264_hw: encoders.contains("h264_videotoolbox"),
         hevc_hw: encoders.contains("hevc_videotoolbox"),
         aac_at: encoders.contains("aac_at"),
+        subtitles: has_filter("ass"),
     }
 }
 

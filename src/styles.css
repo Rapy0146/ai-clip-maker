@@ -290,3 +290,26 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14p
 .player.fixed { flex: 0 0 auto; height: min(46vh, 420px); }
 .player .screen { overflow: hidden; }
 .player .screen > video { position: absolute; inset: 0; }
+
+/* ---------- clip preview ---------- */
+.vframe .pv { position: absolute; display: block; }
+.vframe .subs-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.vframe .ovl { position: absolute; user-select: none; -webkit-user-drag: none; }
+.vframe .ovl.sel { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.vframe .ovl-handle { position: absolute; border-radius: 6px; cursor: move; }
+.vframe .ovl-handle:hover, .vframe .ovl-handle.sel { outline: 2px dashed var(--accent); }
+.vframe .split-line { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(255,255,255,.25); pointer-events: none; }
+.style-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.style-card { border: 1px solid var(--line); background: #0d0d0f; border-radius: 8px; height: 64px; display: grid; place-items: center; cursor: default; position: relative; overflow: hidden; padding: 4px; text-align: center; }
+.style-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.style-card .lbl { position: absolute; left: 6px; bottom: 3px; font-size: 10px; color: var(--text-3); }
+.word-list { display: flex; flex-direction: column; gap: 4px; max-height: 340px; overflow: auto; }
+.word-row { display: grid; grid-template-columns: 1fr 84px 84px 26px; gap: 4px; align-items: center; }
+.word-row .input { height: 26px; font-size: 12px; }
+.word-row.cur .input:first-child { border-color: var(--accent); }
+.pos-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.pos-grid button { height: 24px; }
+.ov-row { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; border: 1px solid var(--line-soft); background: var(--panel); }
+.ov-row.sel { border-color: var(--accent); }
+.ov-row img { width: 36px; height: 24px; object-fit: contain; background: #000; border-radius: 3px; }
+.color-input { width: 34px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: none; }

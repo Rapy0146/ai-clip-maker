@@ -1,213 +1,81 @@
-import { useEffect, useRef, useState } from "react";
-import { Play, Pause, RotateCcw, Plus, Trash2, Clapperboard, Upload, Sparkles, Copy } from "lucide-react";
-import { useEffect as useEffect2 } from "react";
+import { useEffect } from "react";
+import { RotateCcw, Plus, Trash2, Clapperboard, Upload, Sparkles, Copy, ScanFace, RefreshCw, Type } from "lucide-react";
 import { startClipTexts, useTranscripts, missingModels, useModels } from "../lib/ai";
+import { setCropMode, recomputeCamera, startVision, useVision, isAnalysisStale, syncSubtitleWords, newOverlay } from "../lib/clipfx";
 import { useJobs } from "../store/jobs";
-import { ProgressBar } from "../components/ui";
-import { JobControls } from "../components/JobsPanel";
-import { toast } from "../store/ui";
-import { fileUrl } from "../lib/api";
-import { playablePath } from "../lib/importer";
 import { useProject, patchClip, mediaById, round3 } from "../store/project";
-import { useUi } from "../store/ui";
-import { cropRect, clamp } from "../lib/crop";
-import { formatTime, formatDuration, segmentsDuration } from "../lib/time";
-import { TimeInput, Seg } from "../components/ui";
+import { useUi, toast } from "../store/ui";
+import { clamp } from "../lib/crop";
+import { formatDuration, segmentsDuration } from "../lib/time";
+import { ClipPreview } from "../components/ClipPreview";
+import { ProgressBar, TimeInput } from "../components/ui";
+import { JobControls } from "../components/JobsPanel";
 import type { Clip, CropMode, MediaItem, Segment } from "../lib/types";
 
-export function EditorPage() {
+export function ClipList({ current }: { current: Clip }) {
   const project = useProject((s) => s.project)!;
   const update = useProject((s) => s.update);
+  return (
+    <div className="list">
+      <div className="section-title" style={{ padding: "0 4px" }}>Клипы</div>
+      {project.clips.map((c) => (
+        <div key={c.id} className={`clip-row ${c.id === current.id ? "active" : ""}`} style={{ gridTemplateColumns: "1fr" }}
+          onClick={() => update((p) => ({ ...p, activeClipId: c.id }), { silent: true })}>
+          <div style={{ minWidth: 0 }}>
+            <div className="t ellipsis">{c.title}</div>
+            <div className="ranges">{formatDuration(segmentsDuration(c.segments))}{c.subtitles?.enabled ? " · субтитры" : ""}{c.lastExport ? " · экспортирован" : ""}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function useActiveClip(): { clip?: Clip; media?: MediaItem } {
+  const project = useProject((s) => s.project)!;
   const clip = project.clips.find((c) => c.id === project.activeClipId) ?? project.clips[0];
-  const media = clip ? mediaById(project, clip.mediaId) : undefined;
+  return { clip, media: clip ? mediaById(project, clip.mediaId) : undefined };
+}
 
-  if (!clip || !media) {
-    return (
-      <div className="page"><div className="card empty"><Clapperboard size={30} /><h3>Нет клипов для редактирования</h3>
-        <div>Создайте клип в разделе «Клипы».</div>
-        <button className="btn primary" onClick={() => useUi.getState().go("clips")}>К клипам</button></div></div>
-    );
-  }
+export function NoClips() {
+  return (
+    <div className="page"><div className="card empty"><Clapperboard size={30} /><h3>Нет клипов</h3>
+      <div>Создайте клипы в разделе «Клипы» или из хайлайтов в «AI-анализ».</div>
+      <button className="btn primary" onClick={() => useUi.getState().go("clips")}>К клипам</button></div></div>
+  );
+}
 
+export function EditorPage() {
+  const update = useProject((s) => s.update);
+  const { clip, media } = useActiveClip();
+  if (!clip || !media) return <NoClips />;
   return (
     <div className="page fill">
       <div className="editor">
-        <div className="list">
-          <div className="section-title" style={{ padding: "0 4px" }}>Клипы</div>
-          {project.clips.map((c) => (
-            <div key={c.id} className={`clip-row ${c.id === clip.id ? "active" : ""}`} style={{ gridTemplateColumns: "1fr" }}
-              onClick={() => update((p) => ({ ...p, activeClipId: c.id }), { silent: true })}>
-              <div style={{ minWidth: 0 }}>
-                <div className="t ellipsis">{c.title}</div>
-                <div className="ranges">{formatDuration(segmentsDuration(c.segments))}{c.lastExport ? " · экспортирован" : ""}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-        <VerticalStage key={clip.id} clip={clip} media={media} />
+        <ClipList current={clip} />
+        <ClipPreview key={clip.id} clip={clip} media={media} dragMode="crop"
+          onCropMove={(x, y) => update((p) => patchClip(p, clip.id, { crop: { ...clip.crop, mode: "manual", x: round3(x), y: round3(y) } }), { coalesce: `drag-${clip.id}` })} />
         <Inspector clip={clip} media={media} />
       </div>
     </div>
   );
 }
 
-/** 9:16 preview that reproduces exactly what the export will contain. */
-function VerticalStage({ clip, media }: { clip: Clip; media: MediaItem }) {
-  const project = useProject((s) => s.project)!;
-  const update = useProject((s) => s.update);
-  const frame = useRef<HTMLDivElement>(null);
-  const vid = useRef<HTMLVideoElement>(null);
-  const bg = useRef<HTMLVideoElement>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
-  const [playing, setPlaying] = useState(false);
-  const [t, setT] = useState(0); // time inside the clip
-  const [dragging, setDragging] = useState(false);
-  const segIdx = useRef(0);
-  const src = fileUrl(playablePath(media));
-  const { width: ow, height: oh } = project.exportSettings;
-  const total = segmentsDuration(clip.segments);
-  const sw = media.info.width, sh = media.info.height;
-
-  useEffect(() => {
-    const el = frame.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  // clip time ↔ source time
-  const toSource = (ct: number): { i: number; st: number } => {
-    let acc = 0;
-    for (let i = 0; i < clip.segments.length; i++) {
-      const s = clip.segments[i];
-      const d = s.end - s.start;
-      if (ct < acc + d || i === clip.segments.length - 1) return { i, st: s.start + Math.min(d, Math.max(0, ct - acc)) };
-      acc += d;
-    }
-    return { i: 0, st: clip.segments[0].start };
-  };
-  const toClip = (i: number, st: number) => clip.segments.slice(0, i).reduce((a, s) => a + s.end - s.start, 0) + (st - clip.segments[i].start);
-
-  const seekClip = (ct: number) => {
-    const { i, st } = toSource(clamp(ct, 0, total));
-    segIdx.current = i;
-    if (vid.current) vid.current.currentTime = st;
-    if (bg.current) bg.current.currentTime = st;
-    setT(clamp(ct, 0, total));
-  };
-
-  useEffect(() => { seekClip(0); }, [clip.segments.map((s) => `${s.start}-${s.end}`).join()]); // eslint-disable-line
-
-  useEffect(() => {
-    let raf = 0;
-    const tick = () => {
-      const v = vid.current;
-      if (v && !v.paused) {
-        const seg = clip.segments[segIdx.current];
-        if (seg && v.currentTime >= seg.end - 0.02) {
-          if (segIdx.current < clip.segments.length - 1) {
-            segIdx.current++;
-            v.currentTime = clip.segments[segIdx.current].start;
-            if (bg.current) bg.current.currentTime = v.currentTime;
-          } else {
-            v.pause();
-            bg.current?.pause();
-          }
-        }
-        if (bg.current && Math.abs(bg.current.currentTime - v.currentTime) > 0.25) bg.current.currentTime = v.currentTime;
-        setT(toClip(segIdx.current, v.currentTime));
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  });
-
-  const toggle = () => {
-    const v = vid.current;
-    if (!v) return;
-    if (v.paused) {
-      if (t >= total - 0.05) seekClip(0);
-      void v.play();
-      void bg.current?.play();
-    } else {
-      v.pause();
-      bg.current?.pause();
-    }
-  };
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (e.code === "Space") { e.preventDefault(); toggle(); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
-
-  // Position the source video inside the frame so the visible part == crop rect.
-  let style: React.CSSProperties = { inset: 0, width: "100%", height: "100%", objectFit: "contain" };
-  if (clip.crop.mode !== "fit_blur" && size.w > 0) {
-    const r = cropRect(sw, sh, ow, oh, clip.crop);
-    const scale = size.w / r.w;
-    style = { left: -r.x * scale, top: -r.y * scale, width: sw * scale, height: sh * scale, objectFit: "fill" };
-  }
-
-  // Drag the frame to reposition (switches to manual mode).
-  const dragStart = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
-  const onPointerDown = (e: React.PointerEvent) => {
-    if (clip.crop.mode === "fit_blur") return;
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
-    dragStart.current = { x: e.clientX, y: e.clientY, cx: clip.crop.x, cy: clip.crop.y };
-    setDragging(true);
-  };
-  const onPointerMove = (e: React.PointerEvent) => {
-    const d = dragStart.current;
-    if (!d || size.w === 0) return;
-    const r = cropRect(sw, sh, ow, oh, clip.crop);
-    const scale = size.w / r.w;
-    const nx = clamp(d.cx - (e.clientX - d.x) / scale / sw, 0, 1);
-    const ny = clamp(d.cy - (e.clientY - d.y) / scale / sh, 0, 1);
-    update((p) => patchClip(p, clip.id, { crop: { ...clip.crop, mode: "manual", x: round3(nx), y: round3(ny) } }), { coalesce: `drag-${clip.id}` });
-  };
-  const onPointerUp = () => { dragStart.current = null; setDragging(false); };
-
-  return (
-    <div className="stage">
-      <div
-        ref={frame}
-        className={`vframe ${clip.crop.mode !== "fit_blur" ? "drag" : ""} ${dragging ? "dragging" : ""}`}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onDoubleClick={toggle}
-        title={clip.crop.mode !== "fit_blur" ? "Перетащите, чтобы сдвинуть кадр" : undefined}
-      >
-        {src ? (
-          <>
-            {clip.crop.mode === "fit_blur" && <video ref={bg} className="bgvid" src={src} muted playsInline preload="auto" />}
-            <video ref={vid} src={src} style={style} playsInline preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
-          </>
-        ) : (
-          <div className="empty" style={{ height: "100%" }}><div className="spinner" /> Видео готовится</div>
-        )}
-      </div>
-      <div className="row" style={{ width: "min(100%, 520px)" }}>
-        <button className="btn icon" onClick={toggle} title="Пробел">{playing ? <Pause size={15} /> : <Play size={15} />}</button>
-        <input type="range" className="grow" min={0} max={total} step={0.01} value={t} onChange={(e) => seekClip(Number(e.target.value))} />
-        <span className="timecode" style={{ minWidth: 110, textAlign: "right" }}>{formatTime(t)} / {formatTime(total)}</span>
-      </div>
-      <div className="faint small">Предпросмотр {ow}×{oh} — так ролик будет выглядеть после экспорта</div>
-    </div>
-  );
-}
+const MODES: { value: CropMode; label: string; hint: string }[] = [
+  { value: "smart", label: "Умный", hint: "AI сам выбирает: за говорящим, за лицом или за главным объектом." },
+  { value: "speaker", label: "Говорящий", hint: "Камера переключается на того, кто сейчас говорит (по движению губ)." },
+  { value: "face", label: "Лицо", hint: "Камера плавно следует за выбранным человеком." },
+  { value: "split", label: "Двое", hint: "Два человека друг над другом — верх и низ кадра." },
+  { value: "center", label: "Центр", hint: "Обычное центральное кадрирование." },
+  { value: "manual", label: "Вручную", hint: "Перетащите изображение в превью или используйте ползунки." },
+  { value: "fit_blur", label: "Целиком", hint: "Видео целиком, сверху и снизу — размытый фон." },
+];
 
 function Inspector({ clip, media }: { clip: Clip; media: MediaItem }) {
   const update = useProject((s) => s.update);
   const dur = media.info.duration;
-  const setSegs = (segs: Segment[], key?: string) => update((p) => patchClip(p, clip.id, { segments: segs }), key ? { coalesce: key } : undefined);
+  const setSegs = (segs: Segment[], key?: string) =>
+    update((p) => patchClip(p, clip.id, (c) => ({ segments: segs, subtitles: syncSubtitleWords({ ...c, segments: segs }) })), key ? { coalesce: key } : undefined);
   const changed = JSON.stringify(clip.segments) !== JSON.stringify(clip.originalSegments);
 
   const setSeg = (i: number, patch: Partial<Segment>) => {
@@ -216,8 +84,6 @@ function Inspector({ clip, media }: { clip: Clip; media: MediaItem }) {
     if (s.end - s.start < 0.2) return;
     setSegs(segs.map((x) => ({ start: round3(clamp(x.start, 0, dur)), end: round3(clamp(x.end, 0, dur)) })));
   };
-
-  const setMode = (mode: CropMode) => update((p) => patchClip(p, clip.id, { crop: { ...clip.crop, mode, ...(mode === "center" ? { x: 0.5, y: 0.5 } : {}) } }));
 
   return (
     <div className="inspector">
@@ -258,30 +124,7 @@ function Inspector({ clip, media }: { clip: Clip; media: MediaItem }) {
       <div className="faint small" style={{ marginTop: 6 }}>Итого: {formatDuration(segmentsDuration(clip.segments))}. Исходные тайминги сохраняются, их можно вернуть.</div>
 
       <div className="hr" />
-      <div className="section-title">Вертикальный кадр 9:16</div>
-      <Seg<CropMode>
-        value={clip.crop.mode}
-        onChange={setMode}
-        options={[{ value: "center", label: "По центру" }, { value: "manual", label: "Вручную" }, { value: "fit_blur", label: "Целиком + фон" }]}
-      />
-      <div className="faint small" style={{ margin: "8px 0" }}>
-        {clip.crop.mode === "fit_blur" ? "Видео целиком, сверху и снизу — размытый фон." : "Перетащите изображение в превью или используйте ползунки."}
-      </div>
-      {clip.crop.mode !== "fit_blur" && (
-        <div className="col">
-          <label className="field">Горизонталь
-            <input type="range" min={0} max={1} step={0.001} value={clip.crop.x} onChange={(e) => update((p) => patchClip(p, clip.id, { crop: { ...clip.crop, mode: "manual", x: Number(e.target.value) } }), { coalesce: `cx-${clip.id}` })} />
-          </label>
-          <label className="field">Масштаб · {clip.crop.zoom.toFixed(2)}×
-            <input type="range" min={1} max={3} step={0.01} value={clip.crop.zoom} onChange={(e) => update((p) => patchClip(p, clip.id, { crop: { ...clip.crop, mode: "manual", zoom: Number(e.target.value) } }), { coalesce: `cz-${clip.id}` })} />
-          </label>
-          {clip.crop.zoom > 1 && (
-            <label className="field">Вертикаль
-              <input type="range" min={0} max={1} step={0.001} value={clip.crop.y} onChange={(e) => update((p) => patchClip(p, clip.id, { crop: { ...clip.crop, mode: "manual", y: Number(e.target.value) } }), { coalesce: `cy-${clip.id}` })} />
-            </label>
-          )}
-        </div>
-      )}
+      <CameraSection clip={clip} />
 
       <div className="hr" />
       <AiTexts clip={clip} />
@@ -292,13 +135,102 @@ function Inspector({ clip, media }: { clip: Clip; media: MediaItem }) {
   );
 }
 
+function CameraSection({ clip }: { clip: Clip }) {
+  const project = useProject((s) => s.project)!;
+  const update = useProject((s) => s.update);
+  const jobs = useJobs((s) => s.jobs);
+  const job = Object.values(jobs).filter((j) => j.refId === clip.id && j.kind === "vision").sort((a, b) => b.createdAt - a.createdAt)[0];
+  const busy = job && ["queued", "running", "paused"].includes(job.status);
+  const result = useVision((s) => s.results[clip.id]);
+  const tracking = ["smart", "face", "speaker", "split"].includes(clip.crop.mode);
+  const stale = isAnalysisStale(clip);
+
+  // Restore tracking info (person list) when the page opens.
+  useEffect(() => {
+    if (tracking && !result && !stale) void useVision.getState().load(project.id, clip.id).then((d) => d && recomputeCamera(clip.id));
+  }, [clip.id]); // eslint-disable-line
+
+  const setCrop = (patch: Partial<Clip["crop"]>, key?: string, recompute = false) => {
+    update((p) => patchClip(p, clip.id, (c) => ({ crop: { ...c.crop, ...patch } })), key ? { coalesce: key } : undefined);
+    if (recompute) setTimeout(() => recomputeCamera(clip.id), 0);
+  };
+  const mode = MODES.find((m) => m.value === clip.crop.mode) ?? MODES[4];
+
+  return (
+    <div>
+      <div className="section-title row"><ScanFace size={13} /> Вертикальный кадр 9:16</div>
+      <div className="seg" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)" }}>
+        {MODES.map((m) => (
+          <button key={m.value} className={clip.crop.mode === m.value ? "active" : ""} onClick={() => void setCropMode(clip, m.value)}>{m.label}</button>
+        ))}
+      </div>
+      <div className="faint small" style={{ margin: "8px 0" }}>{mode.hint}</div>
+      {busy && job && (
+        <div className="col" style={{ gap: 4, marginBottom: 8 }}>
+          <div className="row small faint"><span className="grow">{job.status === "queued" ? "В очереди…" : job.message}</span><JobControls job={job} /></div>
+          <ProgressBar value={job.progress} />
+        </div>
+      )}
+      {tracking && stale && !busy && (
+        <div className="small" style={{ color: "var(--yellow)", marginBottom: 8 }}>
+          Границы клипа изменились после анализа. <button className="btn sm" onClick={() => startVision(clip)}><RefreshCw size={12} /> Пересчитать</button>
+        </div>
+      )}
+      {tracking && result && !busy && (
+        <div className="col" style={{ gap: 8 }}>
+          <div className="faint small">Найдено людей: {result.tracks.length}{clip.crop.mode === "smart" && result.usedMode !== "smart" ? ` · режим: ${result.usedMode === "speaker" ? "за говорящим" : "за лицом"}` : ""}</div>
+          {clip.crop.mode === "face" && result.tracks.length > 1 && (
+            <label className="field">За кем следить
+              <div className="row wrap">
+                {result.tracks.map((t) => (
+                  <button key={t.id} className={`btn sm ${(clip.crop.trackId ?? result.tracks[0].id) === t.id ? "on" : ""}`} onClick={() => setCrop({ trackId: t.id }, undefined, true)}>
+                    Человек {t.id} · {t.cx < 0.4 ? "слева" : t.cx > 0.6 ? "справа" : "в центре"}
+                  </button>
+                ))}
+              </div>
+            </label>
+          )}
+          {clip.crop.mode !== "split" && (
+            <label className="field">Плавность движения · {Math.round((clip.crop.smoothness ?? 0.5) * 100)}%
+              <input type="range" min={0} max={1} step={0.05} value={clip.crop.smoothness ?? 0.5}
+                onChange={(e) => setCrop({ smoothness: Number(e.target.value) }, `sm-${clip.id}`)} onMouseUp={() => recomputeCamera(clip.id)} onTouchEnd={() => recomputeCamera(clip.id)} />
+            </label>
+          )}
+          {clip.crop.mode === "split" && clip.crop.split && (
+            <label className="field">Приближение лиц · {clip.crop.split.zoom.toFixed(2)}×
+              <input type="range" min={1} max={2.5} step={0.05} value={clip.crop.split.zoom} onChange={(e) => setCrop({ split: { ...clip.crop.split!, zoom: Number(e.target.value) } }, `sz-${clip.id}`)} />
+            </label>
+          )}
+          <button className="btn sm ghost" onClick={() => startVision(clip)}><RefreshCw size={12} /> Проанализировать заново</button>
+        </div>
+      )}
+      {!tracking && clip.crop.mode !== "fit_blur" && (
+        <div className="col">
+          <label className="field">Горизонталь
+            <input type="range" min={0} max={1} step={0.001} value={clip.crop.x} onChange={(e) => setCrop({ mode: "manual", x: Number(e.target.value) }, `cx-${clip.id}`)} />
+          </label>
+          <label className="field">Масштаб · {clip.crop.zoom.toFixed(2)}×
+            <input type="range" min={1} max={3} step={0.01} value={clip.crop.zoom} onChange={(e) => setCrop({ mode: "manual", zoom: Number(e.target.value) }, `cz-${clip.id}`)} />
+          </label>
+          {clip.crop.zoom > 1 && (
+            <label className="field">Вертикаль
+              <input type="range" min={0} max={1} step={0.001} value={clip.crop.y} onChange={(e) => setCrop({ mode: "manual", y: Number(e.target.value) }, `cy-${clip.id}`)} />
+            </label>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const HOOK_LABEL: Record<string, string> = { provocative: "Провокация", question: "Вопрос", fact: "Факт", quote: "Цитата" };
 
-function CopyItem({ text, label }: { text: string; label?: string }) {
+function CopyItem({ text, label, onAdd }: { text: string; label?: string; onAdd?: () => void }) {
   return (
     <div className="ai-item">
       {label && <span className="badge" style={{ flex: "0 0 auto" }}>{label}</span>}
       <span className="grow">{text}</span>
+      {onAdd && <button className="btn icon sm ghost" title="Добавить на видео в начало ролика" onClick={onAdd}><Type size={12} /></button>}
       <button className="btn icon sm ghost" title="Скопировать" onClick={() => { void navigator.clipboard.writeText(text); toast("Скопировано", "success"); }}><Copy size={12} /></button>
     </div>
   );
@@ -306,12 +238,18 @@ function CopyItem({ text, label }: { text: string; label?: string }) {
 
 function AiTexts({ clip }: { clip: Clip }) {
   const project = useProject((s) => s.project)!;
+  const update = useProject((s) => s.update);
   const jobs = useJobs((s) => s.jobs);
   const job = Object.values(jobs).filter((j) => j.refId === clip.id && j.kind === "texts").sort((a, b) => b.createdAt - a.createdAt)[0];
   const busy = job && ["queued", "running", "paused"].includes(job.status);
   const hasTranscript = useTranscripts((s) => s.byMedia[clip.mediaId] != null);
-  useEffect2(() => { void useTranscripts.getState().load(project.id, clip.mediaId); void useModels.getState().refresh(); }, [clip.mediaId]); // eslint-disable-line
+  useEffect(() => { void useTranscripts.getState().load(project.id, clip.mediaId); void useModels.getState().refresh(); }, [clip.mediaId]); // eslint-disable-line
   const t = clip.texts;
+  const addHook = (text: string) => {
+    const o = newOverlay("text", { name: "Хук", text, y: 0.16, start: 0, end: Math.min(3.5, segmentsDuration(clip.segments)), fontSize: 70, bg: true, bgColor: "#000000", bgOpacity: 0.55, animation: "pop" });
+    update((p) => patchClip(p, clip.id, (c) => ({ overlays: [...(c.overlays ?? []), o] })));
+    toast("Хук добавлен текстом на первые секунды ролика (раздел «Брендинг» — настроить). Речь не изменена.", "success");
+  };
   return (
     <div>
       <div className="row" style={{ marginBottom: 8 }}>
@@ -328,16 +266,15 @@ function AiTexts({ clip }: { clip: Clip }) {
           <ProgressBar value={job.progress} indeterminate />
         </div>
       )}
-      {clip.highlight && (
-        <div className="small" style={{ marginBottom: 8 }}><span className="faint">AI выбрал этот момент: </span>{clip.highlight.reason}</div>
-      )}
+      {clip.highlight && <div className="small" style={{ marginBottom: 8 }}><span className="faint">AI выбрал этот момент: </span>{clip.highlight.reason}</div>}
       {t && (
         <div className="col" style={{ gap: 10 }}>
           <div><div className="faint small" style={{ marginBottom: 4 }}>Заголовки</div><div className="ai-list">{t.titles.map((x, i) => <CopyItem key={i} text={x} />)}</div></div>
           <div><div className="faint small" style={{ marginBottom: 4 }}>Описание</div><CopyItem text={t.description} /></div>
           <div><div className="faint small" style={{ marginBottom: 4 }}>Хештеги</div><CopyItem text={t.hashtags.join(" ")} /></div>
-          <div><div className="faint small" style={{ marginBottom: 4 }}>Хуки для начала ролика</div><div className="ai-list">{t.hooks.map((h, i) => <CopyItem key={i} label={HOOK_LABEL[h.type] ?? h.type} text={h.text} />)}</div>
-            <div className="faint small" style={{ marginTop: 4 }}>Добавление хука текстом на видео появится вместе с субтитрами (этап 4). Исходная речь не меняется.</div></div>
+          <div><div className="faint small" style={{ marginBottom: 4 }}>Хуки для начала ролика</div>
+            <div className="ai-list">{t.hooks.map((h, i) => <CopyItem key={i} label={HOOK_LABEL[h.type] ?? h.type} text={h.text} onAdd={() => addHook(h.text)} />)}</div>
+            <div className="faint small" style={{ marginTop: 4 }}>Кнопка «T» добавляет хук текстом поверх видео в первые секунды. Исходная речь не меняется.</div></div>
         </div>
       )}
     </div>
