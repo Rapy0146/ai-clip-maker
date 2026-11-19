@@ -6,10 +6,14 @@ mod commands;
 #[cfg(debug_assertions)]
 mod devbridge;
 mod export;
+mod ai;
 mod jobs;
+mod llm;
 mod media;
+mod models;
 mod paths;
 mod project;
+mod transcribe;
 mod tools;
 mod youtube;
 
@@ -30,6 +34,7 @@ fn main() {
         .setup(|app| {
             tools::init(app.path().resource_dir().ok());
             paths::ensure_base_dirs()?;
+            llm::kill_orphan();
             applog::info(format!("app start v{} ({})", env!("CARGO_PKG_VERSION"), if cfg!(debug_assertions) { "debug" } else { "release" }));
             app.manage(jobs::JobManager::new(Some(app.handle().clone())));
             Ok(())
@@ -38,6 +43,7 @@ fn main() {
             commands::app_info,
             commands::settings_load,
             commands::settings_save,
+            commands::open_privacy_settings,
             commands::project_list,
             commands::project_load,
             commands::project_save,
@@ -52,6 +58,21 @@ fn main() {
             commands::yt_info,
             commands::job_yt_download,
             commands::job_export,
+            commands::models_status,
+            commands::job_model_download,
+            commands::model_delete,
+            commands::job_transcribe,
+            commands::transcript_load,
+            commands::transcript_save,
+            commands::job_highlights,
+            commands::job_search_moment,
+            commands::job_clip_texts,
+            commands::llm_unload,
+            commands::secret_set,
+            commands::secret_exists,
+            commands::secret_delete,
+            commands::ai_test,
+            commands::save_text_file,
             commands::jobs_list,
             commands::job_pause,
             commands::job_resume,
@@ -64,6 +85,7 @@ fn main() {
     app.run(|handle, event| {
         if let tauri::RunEvent::Exit = event {
             applog::info("app exit");
+            llm::kill_now();
             handle.state::<Arc<jobs::JobManager>>().kill_all();
         }
     });

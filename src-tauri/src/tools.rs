@@ -24,6 +24,9 @@ pub fn find(name: &str) -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("CLIPMAKER_BIN") {
         candidates.push(PathBuf::from(dir).join(name));
     }
+    // Development builds: engines built by scripts/build-ai-engines.sh.
+    #[cfg(debug_assertions)]
+    candidates.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/bin")).join(name));
     candidates.push(PathBuf::from("/opt/homebrew/bin").join(name));
     candidates.push(PathBuf::from("/usr/local/bin").join(name));
     if let Ok(path) = std::env::var("PATH") {
@@ -47,6 +50,14 @@ pub async fn first_line(name: &str, args: &[&str]) -> Option<String> {
     String::from_utf8_lossy(&text).lines().next().map(|s| s.trim().to_string())
 }
 
+async fn first_line_matching(name: &str, args: &[&str], needle: &str) -> Option<String> {
+    let path = find(name)?;
+    let fut = tokio::process::Command::new(path).args(args).output();
+    let out = tokio::time::timeout(Duration::from_secs(10), fut).await.ok()?.ok()?;
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    text.lines().find(|l| l.contains(needle)).map(|s| s.trim().to_string())
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolStatus {
@@ -66,9 +77,20 @@ pub struct Capabilities {
 
 pub async fn capabilities() -> Capabilities {
     let mut tools = Vec::new();
-    for (name, args) in [("ffmpeg", vec!["-hide_banner", "-version"]), ("ffprobe", vec!["-hide_banner", "-version"]), ("yt-dlp", vec!["--version"])] {
+    for (name, args) in [
+        ("ffmpeg", vec!["-hide_banner", "-version"]),
+        ("ffprobe", vec!["-hide_banner", "-version"]),
+        ("yt-dlp", vec!["--version"]),
+        ("whisper-cli", vec![]),
+        ("llama-server", vec!["--version"]),
+    ] {
         let path = find(name);
-        let version = if path.is_some() { first_line(name, &args).await } else { None };
+        let version = match (&path, name) {
+            (None, _) => None,
+            (Some(_), "whisper-cli") => Some("whisper.cpp (Metal)".into()),
+            (Some(_), "llama-server") => first_line_matching(name, &args, "version").await.or(Some("llama.cpp (Metal)".into())),
+            _ => first_line(name, &args).await,
+        };
         tools.push(ToolStatus { name: name.into(), path: path.map(|p| p.display().to_string()), version });
     }
     let encoders = match find("ffmpeg") {

@@ -41,6 +41,22 @@ async fn dispatch(mgr: &Arc<JobManager>, cmd: &str, a: Value) -> Result<Value, S
         "yt_info" => ok(c::yt_info(arg(&a, "url")?, arg(&a, "cookiesBrowser")?).await),
         "job_yt_download" => ok(c::job_yt_download_impl(mgr, arg(&a, "projectId")?, arg(&a, "url")?, arg(&a, "height")?, arg(&a, "title")?, arg(&a, "cookiesBrowser")?)),
         "job_export" => ok(c::job_export_impl(mgr, arg(&a, "projectId")?, arg(&a, "clipId")?, arg(&a, "title")?, arg(&a, "outputDir")?, arg(&a, "fileStem")?, arg(&a, "spec")?)),
+        "models_status" => ok(c::models_status().await),
+        "job_model_download" => ok(c::job_model_download_impl(mgr, arg(&a, "id")?)),
+        "model_delete" => ok(c::model_delete(arg(&a, "id")?).await),
+        "open_privacy_settings" => ok(c::open_privacy_settings().await),
+        "job_transcribe" => ok(c::job_transcribe_impl(mgr, arg(&a, "projectId")?, arg(&a, "mediaId")?, arg(&a, "title")?, arg(&a, "sourcePath")?, arg(&a, "duration")?, arg(&a, "language")?, arg(&a, "modelId")?)),
+        "transcript_load" => ok(c::transcript_load(arg(&a, "projectId")?, arg(&a, "mediaId")?).await),
+        "transcript_save" => ok(c::transcript_save(arg(&a, "projectId")?, arg(&a, "transcript")?).await),
+        "job_highlights" => ok(c::job_highlights_impl(mgr, arg(&a, "projectId")?, arg(&a, "mediaId")?, arg(&a, "title")?, arg(&a, "options")?, arg(&a, "ai")?)),
+        "job_search_moment" => ok(c::job_search_moment_impl(mgr, arg(&a, "projectId")?, arg(&a, "mediaId")?, arg(&a, "query")?, arg(&a, "duration")?, arg(&a, "defaultRange")?, arg(&a, "ai")?)),
+        "job_clip_texts" => ok(c::job_clip_texts_impl(mgr, arg(&a, "projectId")?, arg(&a, "clipId")?, arg(&a, "title")?, arg(&a, "text")?, arg(&a, "language")?, arg(&a, "ai")?)),
+        "secret_set" => ok(c::secret_set(arg(&a, "key")?).await),
+        "secret_exists" => ok(c::secret_exists().await),
+        "secret_delete" => ok(c::secret_delete().await),
+        "ai_test" => ok(c::ai_test(arg(&a, "ai")?).await),
+        "llm_unload" => ok(c::llm_unload().await),
+        "save_text_file" => ok(c::save_text_file(arg(&a, "path")?, arg(&a, "content")?).await),
         "jobs_list" => Ok(serde_json::to_value(mgr.list()).unwrap()),
         "job_pause" => ok(mgr.pause(&arg::<String>(&a, "id")?).map_err(|e| e.to_string())),
         "job_resume" => ok(mgr.resume(&arg::<String>(&a, "id")?).map_err(|e| e.to_string())),
@@ -174,6 +190,7 @@ async fn handle(mgr: Arc<JobManager>, mut s: TcpStream) -> std::io::Result<()> {
 pub fn run() {
     tauri::async_runtime::block_on(async {
         crate::paths::ensure_base_dirs().expect("dirs");
+        crate::llm::kill_orphan();
         let mgr = JobManager::new(None);
         let l = TcpListener::bind("127.0.0.1:1421").await.expect("bind 127.0.0.1:1421");
         println!("dev bridge listening on http://127.0.0.1:1421");

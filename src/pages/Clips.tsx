@@ -185,7 +185,7 @@ function ClipList({ clips, onPreview }: { clips: Clip[]; onPreview: (c: Clip) =>
         >
           <Check on={c.selected} onChange={(v) => update((p) => patchClip(p, c.id, { selected: v }), { silent: true })} />
           <div style={{ minWidth: 0 }}>
-            <div className="t ellipsis">{c.title}</div>
+            <div className="t ellipsis">{c.source === "ai" && <span className="badge accent" style={{ marginRight: 6 }} title={c.highlight?.reason}>AI {c.highlight?.score}</span>}{c.title}</div>
             <div className="ranges ellipsis">
               {c.segments.map((s) => `${formatTime(s.start)}–${formatTime(s.end)}`).join(" + ")} · {formatDuration(segmentsDuration(c.segments))}
             </div>

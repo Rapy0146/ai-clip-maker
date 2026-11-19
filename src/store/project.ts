@@ -25,14 +25,20 @@ export function newProject(name: string): Project {
     clips: [],
     activeClipId: null,
     exportSettings: defaultExportSettings(),
+    analysis: {},
+    highlightPrefs: defaultHighlightPrefs(),
   };
 }
+
+export const defaultHighlightPrefs = () => ({ minDuration: 30, maxDuration: 60, count: 10, preset: "30-60", language: "auto" });
 
 /** Fill in fields added in later versions so old projects keep opening. */
 export function migrate(data: any): Project {
   const p = { ...newProject(data?.name ?? "Проект"), ...data } as Project;
   p.exportSettings = { ...defaultExportSettings(), ...(data?.exportSettings ?? {}) };
   p.clips = (p.clips ?? []).map((c: any) => ({ ...c, crop: { ...defaultCrop(), ...(c.crop ?? {}) } }));
+  p.analysis = data?.analysis ?? {};
+  p.highlightPrefs = { ...defaultHighlightPrefs(), ...(data?.highlightPrefs ?? {}) };
   p.version = PROJECT_VERSION;
   return p;
 }

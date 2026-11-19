@@ -4,3 +4,5 @@ src-tauri/target/
 src-tauri/gen/
 .DS_Store
 *.log
+third_party/
+src-tauri/resources/bin/

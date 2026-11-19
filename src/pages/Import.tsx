@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { open as openDialog, confirm } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { FilePlus2, Link2, Search, Download, Trash2, MonitorPlay, AlertTriangle, FolderSearch, Scissors } from "lucide-react";
-import { api, errorText, fileUrl } from "../lib/api";
+import { api, errorText, fileUrl, needsFullDiskAccess } from "../lib/api";
 import { importFiles, playablePath, startProxy, VIDEO_EXTENSIONS } from "../lib/importer";
 import { useProject, activeMedia } from "../store/project";
 import { useJobs, jobFor } from "../store/jobs";
@@ -77,7 +77,8 @@ function Preview({ m }: { m: MediaItem }) {
       />
       <div className="row">
         <div className="grow" />
-        <button className="btn primary" onClick={() => useUi.getState().go("clips")}><Scissors size={14} /> Перейти к нарезке</button>
+        <button className="btn" onClick={() => useUi.getState().go("clips")}><Scissors size={14} /> Нарезать вручную</button>
+        <button className="btn primary" onClick={() => useUi.getState().go("analysis")}>✦ Найти хайлайты</button>
       </div>
     </div>
   );
@@ -141,12 +142,14 @@ function YouTubeBox() {
   const [info, setInfo] = useState<YtInfo | null>(null);
   const [height, setHeight] = useState<number>(1080);
   const [err, setErr] = useState<string | null>(null);
+  const [needFda, setNeedFda] = useState(false);
   const jobs = useJobs((s) => s.jobs);
   const dl = info ? jobFor(jobs, url.trim()) : undefined;
   const inputRef = useRef<HTMLInputElement>(null);
 
   const fetchInfo = async () => {
     setErr(null);
+    setNeedFda(false);
     setInfo(null);
     setLoading(true);
     try {
@@ -156,6 +159,7 @@ function YouTubeBox() {
       setHeight(pref);
     } catch (e) {
       setErr(errorText(e));
+      setNeedFda(needsFullDiskAccess(e));
     } finally {
       setLoading(false);
     }
@@ -181,6 +185,7 @@ function YouTubeBox() {
       </div>
       <div className="faint small" style={{ marginTop: 6 }}>Загружайте только видео, которые вам разрешено сохранять и обрабатывать.</div>
       {err && <div className="small" style={{ color: "var(--red)", marginTop: 8, whiteSpace: "pre-wrap" }}>{err}</div>}
+      {needFda && <button className="btn sm" style={{ marginTop: 8 }} onClick={() => api.openPrivacySettings()}>Открыть настройки «Полный доступ к диску»</button>}
       {info && (
         <div className="yt-card">
           {info.thumbnail ? <img src={info.thumbnail} alt="" /> : <div />}
@@ -202,6 +207,7 @@ function YouTubeBox() {
               </div>
             )}
             {dl?.status === "done" && <span className="badge green">Загружено и добавлено в проект</span>}
+            {dl?.status === "failed" && <div className="small" style={{ color: "var(--red)", whiteSpace: "pre-wrap" }}>{errorText(dl.error ?? "")}</div>}
           </div>
         </div>
       )}

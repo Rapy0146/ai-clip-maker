@@ -49,7 +49,7 @@ export interface CropSettings {
   zoom: number;
 }
 
-export type ClipSource = "manual" | "timings";
+export type ClipSource = "manual" | "timings" | "ai";
 
 export interface Clip {
   id: string;
@@ -63,6 +63,75 @@ export interface Clip {
   selected: boolean;
   createdAt: number;
   lastExport?: { path: string; at: number };
+  /** Set when the clip came from an AI highlight. */
+  highlight?: { id: string; description: string; reason: string; score: number; category: string };
+  /** AI-generated titles / description / hashtags / hooks. */
+  texts?: ClipTexts;
+}
+
+export interface Word {
+  t: string;
+  s: number;
+  e: number;
+  p: number;
+}
+
+export interface Transcript {
+  version: number;
+  mediaId: string;
+  language: string;
+  model: string;
+  createdAt: number;
+  words: Word[];
+  edited: boolean;
+}
+
+export type HighlightCategory = "funny" | "story" | "insight" | "conflict" | "emotion" | "advice" | "twist" | "quote" | "search";
+
+export interface Highlight {
+  id: string;
+  start: number;
+  end: number;
+  title: string;
+  description: string;
+  reason: string;
+  score: number;
+  clipTitle: string;
+  category: HighlightCategory;
+  firstSentence: number;
+  lastSentence: number;
+  /** Original AI boundaries (user edits keep them for reset). */
+  aiStart?: number;
+  aiEnd?: number;
+  selected?: boolean;
+  /** Natural-language request that produced it. */
+  query?: string;
+}
+
+export interface MediaAnalysis {
+  highlights: Highlight[];
+  createdAt: number;
+  options?: { minDuration: number; maxDuration: number; count: number };
+}
+
+export interface ClipTexts {
+  titles: string[];
+  description: string;
+  hashtags: string[];
+  hooks: { type: "provocative" | "question" | "fact" | "quote"; text: string }[];
+}
+
+export interface ModelStatus {
+  id: string;
+  kind: "whisper" | "vad" | "llm";
+  name: string;
+  description: string;
+  fileName: string;
+  size: number;
+  ramMb: number;
+  license: string;
+  installed: boolean;
+  partial: number;
 }
 
 export type Codec = "h264" | "hevc";
@@ -91,6 +160,10 @@ export interface Project {
   clips: Clip[];
   activeClipId: string | null;
   exportSettings: ExportSettings;
+  /** AI results per media id. */
+  analysis: Record<string, MediaAnalysis>;
+  /** Highlight search settings last used. */
+  highlightPrefs: { minDuration: number; maxDuration: number; count: number; preset: string; language: string };
 }
 
 export interface ProjectSummary {
@@ -155,4 +228,11 @@ export interface AppSettings {
   lastProjectId: string | null;
   /** Opt-in: let yt-dlp use the YouTube login from this browser. */
   ytCookiesBrowser: string | null;
+  /** Explicit model choice; null = pick by performance mode. */
+  whisperModel: string | null;
+  llmModel: string | null;
+  /** "local" = model on this Mac (default); "openai" = OpenAI-compatible cloud API (optional). */
+  aiProvider: "local" | "openai";
+  cloudBaseUrl: string;
+  cloudModel: string;
 }

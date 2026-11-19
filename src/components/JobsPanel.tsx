@@ -65,7 +65,7 @@ export function JobsPanel() {
                 <div className="faint small">{j.message} {j.progress > 0 && `· ${Math.round(j.progress * 100)}%`}</div>
               </>
             )}
-            {j.status === "failed" && <div className="err">{j.error}</div>}
+            {j.status === "failed" && <div className="err">{errorText(j.error ?? "")}</div>}
           </div>
         ))}
       </div>

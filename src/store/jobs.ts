@@ -6,6 +6,7 @@ import type { JobInfo } from "../lib/types";
 import { useProject, patchMedia, patchClip } from "./project";
 import { toast } from "./ui";
 import { importFiles } from "../lib/importer";
+import { onAiJobDone, useModels } from "../lib/ai";
 
 interface JobsState {
   jobs: Record<string, JobInfo>;
@@ -35,8 +36,9 @@ function onStatusChange(j: JobInfo) {
   const { project, update } = useProject.getState();
   const sameProject = project && j.projectId === project.id;
 
+  if (j.kind === "model" && (j.status === "failed" || j.status === "canceled")) void useModels.getState().refresh();
   if (j.status === "failed") {
-    toast(`${j.title}: ${j.error ?? "ошибка"}`, "error");
+    toast(`${j.title}: ${errorText(j.error ?? "ошибка")}`, "error");
     return;
   }
   if (j.status !== "done") return;
@@ -47,6 +49,10 @@ function onStatusChange(j: JobInfo) {
     importFiles([j.result.path], { kind: "youtube", url: j.result.url }).catch((e) =>
       toast(`Не удалось импортировать загруженное видео: ${errorText(e)}`, "error"),
     );
+  } else if (["transcribe", "highlights", "search", "texts"].includes(j.kind)) {
+    void onAiJobDone(j.kind, j.projectId, j.refId, j.result);
+  } else if (j.kind === "model") {
+    void useModels.getState().refresh();
   } else if (j.kind === "export") {
     if (sameProject && j.refId) {
       update((p) => patchClip(p, j.refId!, { lastExport: { path: j.result.path, at: Date.now() } }), { silent: true });

@@ -328,6 +328,24 @@ impl JobCtx {
         self.mgr.report(&self.id, p, Some(msg.into()));
     }
 
+    /// Let pause/resume/cancel act on a process the job doesn't own directly
+    /// (the local AI model server while it answers this job's request).
+    pub fn attach_process_group(&self, pgid: i32) {
+        if pgid > 0 {
+            *self.ctl.pgid.lock().unwrap() = Some(pgid);
+        }
+    }
+
+    pub fn detach_process_group(&self) {
+        *self.ctl.pgid.lock().unwrap() = None;
+    }
+
+    /// Change the status text, keep the progress.
+    pub fn set_message(&self, msg: impl Into<String>) {
+        let p = self.mgr.with_entry(&self.id, |e| e.info.progress).unwrap_or(0.0);
+        self.mgr.report(&self.id, p, Some(msg.into()));
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.ctl.cancelled.load(Ordering::SeqCst)
     }
@@ -341,7 +359,18 @@ impl JobCtx {
 
     /// Run an external program. Every stdout line goes to `on_line`; the last
     /// stderr lines are kept for a readable error message.
-    pub async fn run(&self, mut cmd: Command, mut on_line: impl FnMut(&str) + Send) -> Result<()> {
+    pub async fn run(&self, cmd: Command, on_line: impl FnMut(&str) + Send) -> Result<()> {
+        self.run_full(cmd, on_line, |_| {}).await
+    }
+
+    /// Like [`run`], but stderr lines are also passed to `on_err` (whisper
+    /// reports progress on stderr).
+    pub async fn run_full(
+        &self,
+        mut cmd: Command,
+        mut on_line: impl FnMut(&str) + Send,
+        mut on_err: impl FnMut(&str) + Send + 'static,
+    ) -> Result<()> {
         self.check()?;
         let program = cmd.as_std().get_program().to_string_lossy().rsplit('/').next().unwrap_or("").to_string();
         cmd.stdin(std::process::Stdio::null())
@@ -364,6 +393,7 @@ impl JobCtx {
         let err_task = tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                on_err(&line);
                 let mut t = tail_w.lock().unwrap();
                 t.push_back(line);
                 if t.len() > 25 {

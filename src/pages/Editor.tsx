@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Play, Pause, RotateCcw, Plus, Trash2, Clapperboard, Upload } from "lucide-react";
+import { Play, Pause, RotateCcw, Plus, Trash2, Clapperboard, Upload, Sparkles, Copy } from "lucide-react";
+import { useEffect as useEffect2 } from "react";
+import { startClipTexts, useTranscripts, missingModels, useModels } from "../lib/ai";
+import { useJobs } from "../store/jobs";
+import { ProgressBar } from "../components/ui";
+import { JobControls } from "../components/JobsPanel";
+import { toast } from "../store/ui";
 import { fileUrl } from "../lib/api";
 import { playablePath } from "../lib/importer";
 import { useProject, patchClip, mediaById, round3 } from "../store/project";
@@ -278,7 +284,62 @@ function Inspector({ clip, media }: { clip: Clip; media: MediaItem }) {
       )}
 
       <div className="hr" />
+      <AiTexts clip={clip} />
+
+      <div className="hr" />
       <button className="btn primary" style={{ width: "100%" }} onClick={() => useUi.getState().go("export")}><Upload size={14} /> К экспорту</button>
+    </div>
+  );
+}
+
+const HOOK_LABEL: Record<string, string> = { provocative: "Провокация", question: "Вопрос", fact: "Факт", quote: "Цитата" };
+
+function CopyItem({ text, label }: { text: string; label?: string }) {
+  return (
+    <div className="ai-item">
+      {label && <span className="badge" style={{ flex: "0 0 auto" }}>{label}</span>}
+      <span className="grow">{text}</span>
+      <button className="btn icon sm ghost" title="Скопировать" onClick={() => { void navigator.clipboard.writeText(text); toast("Скопировано", "success"); }}><Copy size={12} /></button>
+    </div>
+  );
+}
+
+function AiTexts({ clip }: { clip: Clip }) {
+  const project = useProject((s) => s.project)!;
+  const jobs = useJobs((s) => s.jobs);
+  const job = Object.values(jobs).filter((j) => j.refId === clip.id && j.kind === "texts").sort((a, b) => b.createdAt - a.createdAt)[0];
+  const busy = job && ["queued", "running", "paused"].includes(job.status);
+  const hasTranscript = useTranscripts((s) => s.byMedia[clip.mediaId] != null);
+  useEffect2(() => { void useTranscripts.getState().load(project.id, clip.mediaId); void useModels.getState().refresh(); }, [clip.mediaId]); // eslint-disable-line
+  const t = clip.texts;
+  return (
+    <div>
+      <div className="row" style={{ marginBottom: 8 }}>
+        <span className="section-title" style={{ margin: 0 }}>AI-тексты</span>
+        <div className="grow" />
+        <button className="btn sm" disabled={!!busy || !hasTranscript || !!missingModels("llm")} onClick={() => startClipTexts(clip)}>
+          <Sparkles size={12} /> {t ? "Заново" : "Сгенерировать"}
+        </button>
+      </div>
+      {!hasTranscript && <div className="faint small">Нужен транскрипт: распознайте речь в разделе «AI-анализ».</div>}
+      {busy && job && (
+        <div className="col" style={{ gap: 4 }}>
+          <div className="row small faint"><span className="grow">{job.message}</span><JobControls job={job} /></div>
+          <ProgressBar value={job.progress} indeterminate />
+        </div>
+      )}
+      {clip.highlight && (
+        <div className="small" style={{ marginBottom: 8 }}><span className="faint">AI выбрал этот момент: </span>{clip.highlight.reason}</div>
+      )}
+      {t && (
+        <div className="col" style={{ gap: 10 }}>
+          <div><div className="faint small" style={{ marginBottom: 4 }}>Заголовки</div><div className="ai-list">{t.titles.map((x, i) => <CopyItem key={i} text={x} />)}</div></div>
+          <div><div className="faint small" style={{ marginBottom: 4 }}>Описание</div><CopyItem text={t.description} /></div>
+          <div><div className="faint small" style={{ marginBottom: 4 }}>Хештеги</div><CopyItem text={t.hashtags.join(" ")} /></div>
+          <div><div className="faint small" style={{ marginBottom: 4 }}>Хуки для начала ролика</div><div className="ai-list">{t.hooks.map((h, i) => <CopyItem key={i} label={HOOK_LABEL[h.type] ?? h.type} text={h.text} />)}</div>
+            <div className="faint small" style={{ marginTop: 4 }}>Добавление хука текстом на видео появится вместе с субтитрами (этап 4). Исходная речь не меняется.</div></div>
+        </div>
+      )}
     </div>
   );
 }

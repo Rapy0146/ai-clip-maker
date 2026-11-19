@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { AppInfo, AppSettings } from "../lib/types";
 import { api } from "../lib/api";
 
-export type Route = "home" | "import" | "clips" | "editor" | "export" | "settings";
+export type Route = "home" | "import" | "analysis" | "transcript" | "clips" | "editor" | "export" | "settings";
 
 export interface Toast {
   id: number;
@@ -25,7 +25,7 @@ interface UiState {
   setSettings: (patch: Partial<AppSettings>) => void;
 }
 
-const defaultSettings: AppSettings = { performanceMode: "balanced", defaultExportDir: null, lastProjectId: null, ytCookiesBrowser: null };
+const defaultSettings: AppSettings = { performanceMode: "balanced", defaultExportDir: null, lastProjectId: null, ytCookiesBrowser: null, whisperModel: null, llmModel: null, aiProvider: "local", cloudBaseUrl: "https://api.openai.com/v1", cloudModel: "" };
 let toastId = 1;
 
 export const useUi = create<UiState>((set, get) => ({

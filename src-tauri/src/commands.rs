@@ -56,6 +56,16 @@ pub async fn settings_save(data: Value) -> R<()> {
     paths::write_atomic(&paths::settings_file(), &bytes).map_err(err)
 }
 
+/// Opens System Settings → Privacy → Full Disk Access (needed to read the Safari login).
+#[tauri::command]
+pub async fn open_privacy_settings() -> R<()> {
+    std::process::Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+        .status()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 // ---------- projects ----------
 
 #[tauri::command]
@@ -186,6 +196,226 @@ pub fn job_export_impl(mgr: &Arc<JobManager>, project_id: String, clip_id: Strin
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         Ok(json!({ "path": path.display().to_string(), "size": size }))
     }))
+}
+
+// ---------- AI models ----------
+
+#[tauri::command]
+pub async fn models_status() -> R<Vec<crate::models::ModelStatus>> {
+    Ok(crate::models::status())
+}
+
+#[tauri::command]
+pub fn job_model_download(mgr: State<'_, Arc<JobManager>>, id: String) -> R<String> {
+    job_model_download_impl(&mgr, id)
+}
+
+pub fn job_model_download_impl(mgr: &Arc<JobManager>, id: String) -> R<String> {
+    let m = crate::models::spec(&id).map_err(err)?;
+    let spec = JobSpec { kind: "model", title: format!("Модель: {}", m.name), project_id: None, ref_id: Some(id), lane: Lane::Network };
+    Ok(mgr.submit(spec, move |ctx| async move {
+        let p = crate::models::download(&ctx, m).await?;
+        Ok(json!({ "path": p.display().to_string() }))
+    }))
+}
+
+#[tauri::command]
+pub async fn model_delete(id: String) -> R<()> {
+    crate::models::delete(&id).map_err(err)
+}
+
+// ---------- transcription & AI ----------
+
+#[derive(serde::Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConfig {
+    /// "local" (llama.cpp on this Mac) or "openai" (OpenAI-compatible cloud API).
+    pub provider: String,
+    pub llm_model: String,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub cloud_model: Option<String>,
+}
+
+const KEYCHAIN_SERVICE: &str = "AI Clip Maker";
+const KEYCHAIN_ACCOUNT: &str = "cloud-api-key";
+
+fn keychain() -> anyhow::Result<keyring::Entry> {
+    Ok(keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)?)
+}
+
+fn make_llm(cfg: &AiConfig) -> R<crate::llm::Llm> {
+    match cfg.provider.as_str() {
+        "local" => Ok(crate::llm::Llm::new(crate::llm::Provider::Local { model_id: cfg.llm_model.clone() })),
+        "openai" => {
+            let base_url = cfg.base_url.clone().filter(|u| u.starts_with("https://") || u.starts_with("http://127.0.0.1") || u.starts_with("http://localhost"))
+                .ok_or("Укажите адрес API (https://…)")?;
+            let model = cfg.cloud_model.clone().filter(|m| !m.trim().is_empty()).ok_or("Укажите название модели облачного API")?;
+            let api_key = keychain().and_then(|e| Ok(e.get_password()?)).map_err(|_| "API-ключ не задан. Добавьте его в Настройках → Облачный AI.".to_string())?;
+            Ok(crate::llm::Llm::new(crate::llm::Provider::OpenAi { base_url, model, api_key }))
+        }
+        other => Err(format!("Неизвестный AI-провайдер: {other}")),
+    }
+}
+
+/// Store the cloud API key in the macOS Keychain (never in files).
+#[tauri::command]
+pub async fn secret_set(key: String) -> R<()> {
+    let k = key.trim();
+    if k.is_empty() {
+        return Err("Пустой ключ".into());
+    }
+    keychain().and_then(|e| Ok(e.set_password(k)?)).map_err(err)
+}
+
+#[tauri::command]
+pub async fn secret_exists() -> R<bool> {
+    Ok(keychain().and_then(|e| Ok(e.get_password()?)).is_ok())
+}
+
+#[tauri::command]
+pub async fn secret_delete() -> R<()> {
+    match keychain().and_then(|e| Ok(e.delete_credential()?)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.to_string().contains("No matching") => Ok(()),
+        Err(e) => Err(err(e)),
+    }
+}
+
+/// Quick round-trip to check the cloud settings work.
+#[tauri::command]
+pub async fn ai_test(ai: AiConfig) -> R<String> {
+    let llm = make_llm(&ai)?;
+    let schema = json!({"type": "object", "properties": {"ok": {"type": "string"}}, "required": ["ok"], "additionalProperties": false});
+    let v = llm.json(None, "Answer with JSON only.", "Reply with {\"ok\": \"да\"}", &schema, 20).await.map_err(err)?;
+    Ok(v["ok"].as_str().unwrap_or("").to_string())
+}
+
+fn load_words(project_id: &str, media_id: &str) -> anyhow::Result<crate::transcribe::Transcript> {
+    crate::transcribe::load(project_id, media_id)?.ok_or_else(|| anyhow::anyhow!("Сначала распознайте речь в этом видео"))
+}
+
+#[tauri::command]
+pub fn job_transcribe(
+    mgr: State<'_, Arc<JobManager>>,
+    project_id: String,
+    media_id: String,
+    title: String,
+    source_path: String,
+    duration: f64,
+    language: String,
+    model_id: String,
+) -> R<String> {
+    job_transcribe_impl(&mgr, project_id, media_id, title, source_path, duration, language, model_id)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn job_transcribe_impl(
+    mgr: &Arc<JobManager>,
+    project_id: String,
+    media_id: String,
+    title: String,
+    source_path: String,
+    duration: f64,
+    language: String,
+    model_id: String,
+) -> R<String> {
+    crate::models::require(&model_id).map_err(err)?;
+    paths::validate_id(&media_id).map_err(err)?;
+    let spec = JobSpec { kind: "transcribe", title: format!("Распознавание речи: {title}"), project_id: Some(project_id.clone()), ref_id: Some(media_id.clone()), lane: Lane::Heavy };
+    Ok(mgr.submit(spec, move |ctx| async move {
+        let o = crate::transcribe::Options { project_id, media_id, source: PathBuf::from(source_path), duration, language, model_id };
+        let t = crate::transcribe::run(&ctx, o).await?;
+        Ok(json!({ "words": t.words.len(), "language": t.language }))
+    }))
+}
+
+#[tauri::command]
+pub async fn transcript_load(project_id: String, media_id: String) -> R<Option<crate::transcribe::Transcript>> {
+    crate::transcribe::load(&project_id, &media_id).map_err(err)
+}
+
+#[tauri::command]
+pub async fn transcript_save(project_id: String, transcript: crate::transcribe::Transcript) -> R<()> {
+    crate::transcribe::save(&project_id, &transcript).map_err(err)
+}
+
+#[tauri::command]
+pub fn job_highlights(mgr: State<'_, Arc<JobManager>>, project_id: String, media_id: String, title: String, options: crate::ai::HighlightOptions, ai: AiConfig) -> R<String> {
+    job_highlights_impl(&mgr, project_id, media_id, title, options, ai)
+}
+
+pub fn job_highlights_impl(mgr: &Arc<JobManager>, project_id: String, media_id: String, title: String, options: crate::ai::HighlightOptions, ai: AiConfig) -> R<String> {
+    let llm = make_llm(&ai)?;
+    if ai.provider == "local" {
+        crate::models::require(&ai.llm_model).map_err(err)?;
+    }
+    crate::applog::info(format!("highlights via {}", llm.label()));
+    let spec = JobSpec { kind: "highlights", title: format!("Поиск хайлайтов: {title}"), project_id: Some(project_id.clone()), ref_id: Some(media_id.clone()), lane: Lane::Heavy };
+    Ok(mgr.submit(spec, move |ctx| async move {
+        let t = load_words(&project_id, &media_id)?;
+        let wav = crate::transcribe::audio_path(&project_id, &media_id)?;
+        let env = crate::transcribe::loudness_envelope(&wav, 0.25).ok();
+        let mut o = options;
+        if o.language.is_empty() {
+            o.language = t.language.clone();
+        }
+        let hs = crate::ai::find_highlights(&ctx, &llm, &t.words, env.as_deref(), &o).await?;
+        Ok(json!({ "highlights": hs, "options": { "minDuration": o.min_duration, "maxDuration": o.max_duration, "count": o.count } }))
+    }))
+}
+
+#[tauri::command]
+pub fn job_search_moment(mgr: State<'_, Arc<JobManager>>, project_id: String, media_id: String, query: String, duration: f64, default_range: (f64, f64), ai: AiConfig) -> R<String> {
+    job_search_moment_impl(&mgr, project_id, media_id, query, duration, default_range, ai)
+}
+
+pub fn job_search_moment_impl(mgr: &Arc<JobManager>, project_id: String, media_id: String, query: String, duration: f64, default_range: (f64, f64), ai: AiConfig) -> R<String> {
+    let llm = make_llm(&ai)?;
+    if query.trim().is_empty() {
+        return Err("Опишите, какой момент найти".into());
+    }
+    let short: String = query.chars().take(40).collect();
+    let spec = JobSpec { kind: "search", title: format!("AI-поиск: {short}"), project_id: Some(project_id.clone()), ref_id: Some(media_id.clone()), lane: Lane::Heavy };
+    Ok(mgr.submit(spec, move |ctx| async move {
+        let t = load_words(&project_id, &media_id)?;
+        let (q, hs) = crate::ai::search_moment(&ctx, &llm, &t.words, &query, duration, default_range).await?;
+        Ok(json!({ "query": query, "parsed": q, "highlights": hs }))
+    }))
+}
+
+#[tauri::command]
+pub fn job_clip_texts(mgr: State<'_, Arc<JobManager>>, project_id: String, clip_id: String, title: String, text: String, language: String, ai: AiConfig) -> R<String> {
+    job_clip_texts_impl(&mgr, project_id, clip_id, title, text, language, ai)
+}
+
+pub fn job_clip_texts_impl(mgr: &Arc<JobManager>, project_id: String, clip_id: String, title: String, text: String, language: String, ai: AiConfig) -> R<String> {
+    let llm = make_llm(&ai)?;
+    if text.trim().chars().count() < 20 {
+        return Err("В клипе слишком мало речи для генерации текстов".into());
+    }
+    let spec = JobSpec { kind: "texts", title: format!("AI-тексты: {title}"), project_id: Some(project_id), ref_id: Some(clip_id), lane: Lane::Heavy };
+    Ok(mgr.submit(spec, move |ctx| async move {
+        let t = crate::ai::clip_texts(&ctx, &llm, &text, &language).await?;
+        Ok(serde_json::to_value(t)?)
+    }))
+}
+
+#[tauri::command]
+pub async fn llm_unload() -> R<()> {
+    crate::llm::shutdown().await;
+    Ok(())
+}
+
+/// Write a text file chosen by the user in a save dialog (transcript export).
+#[tauri::command]
+pub async fn save_text_file(path: String, content: String) -> R<()> {
+    let p = PathBuf::from(&path);
+    if p.is_dir() {
+        return Err("Выберите файл, а не папку".into());
+    }
+    std::fs::write(&p, content).map_err(|e| format!("Не удалось сохранить файл: {e}"))
 }
 
 // ---------- jobs ----------

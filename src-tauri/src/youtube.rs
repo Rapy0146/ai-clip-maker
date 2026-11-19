@@ -47,8 +47,13 @@ fn explain(err: &str) -> String {
 или загрузите видео файлом."
             .into();
     }
+    if e.contains("Cookies.binarycookies") || (e.contains("Operation not permitted") && e.contains("Safari")) {
+        return "NEED_FULL_DISK_ACCESS: Чтобы использовать вход из Safari, разрешите приложению «Полный доступ к диску»: \
+Системные настройки → Конфиденциальность и безопасность → Полный доступ к диску → включите «AI Clip Maker», затем перезапустите приложение."
+            .into();
+    }
     if e.contains("cookies") && (e.contains("could not") || e.contains("Operation not permitted") || e.contains("failed")) {
-        return format!("Не удалось прочитать вход из браузера. Для Safari нужно дать приложению «Полный доступ к диску» в Системных настройках → Конфиденциальность. Подробности: {e}");
+        return format!("Не удалось прочитать вход из браузера. Подробности: {e}");
     }
     if e.contains("Private video") {
         return "Это приватное видео — его нельзя загрузить.".into();
@@ -241,6 +246,12 @@ mod tests {
         assert!(cookie_args(None).unwrap().is_empty());
         assert_eq!(cookie_args(Some("safari")).unwrap(), vec!["--cookies-from-browser", "safari"]);
         assert!(cookie_args(Some("safari; rm -rf /")).is_err());
+    }
+
+    #[test]
+    fn explains_safari_permission() {
+        let m = explain("ERROR: [Errno 1] Operation not permitted: '/Users/x/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies'");
+        assert!(m.starts_with("NEED_FULL_DISK_ACCESS"));
     }
 
     #[test]

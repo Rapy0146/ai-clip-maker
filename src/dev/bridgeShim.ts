@@ -46,6 +46,11 @@ export function installBridgeShim() {
       if (!v) return null;
       return a.options?.multiple ? v.split(";").map((s) => s.trim()) : v.trim();
     },
+    "plugin:dialog|save": (a) => {
+      const preset = (window as any).__DEV_NEXT_PICK__;
+      if (preset !== undefined) { (window as any).__DEV_NEXT_PICK__ = undefined; return preset; }
+      return window.prompt(`[dev] Сохранить как`, a.options?.defaultPath ?? "") || null;
+    },
     "plugin:dialog|confirm": (a) => (window as any).__DEV_AUTO_CONFIRM__ ?? window.confirm(a.message),
     "plugin:dialog|ask": (a) => window.confirm(a.message),
     // confirm()/ask() are message() with buttons; return the label of the button "pressed".

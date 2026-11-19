@@ -1,7 +1,14 @@
 // Thin typed wrappers around the Rust commands (src-tauri/src/commands.rs).
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AppInfo, JobInfo, MediaInfo, ProjectSummary, Segment, CropSettings, YtInfo } from "./types";
+import type { AppInfo, JobInfo, MediaInfo, ModelStatus, ProjectSummary, Segment, CropSettings, Transcript, YtInfo } from "./types";
+
+export interface AiConfig {
+  provider: "local" | "openai";
+  llmModel: string;
+  baseUrl?: string;
+  cloudModel?: string;
+}
 
 export interface ExportSpec {
   sourcePath: string;
@@ -24,6 +31,7 @@ export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   settingsLoad: () => invoke<Record<string, unknown>>("settings_load"),
   settingsSave: (data: unknown) => invoke<void>("settings_save", { data }),
+  openPrivacySettings: () => invoke<void>("open_privacy_settings"),
 
   projectList: () => invoke<ProjectSummary[]>("project_list"),
   projectLoad: (id: string) => invoke<{ data: any; recovered: boolean }>("project_load", { id }),
@@ -47,6 +55,26 @@ export const api = {
   jobExport: (args: { projectId: string; clipId: string; title: string; outputDir: string; fileStem: string; spec: ExportSpec }) =>
     invoke<string>("job_export", args),
 
+  modelsStatus: () => invoke<ModelStatus[]>("models_status"),
+  jobModelDownload: (id: string) => invoke<string>("job_model_download", { id }),
+  modelDelete: (id: string) => invoke<void>("model_delete", { id }),
+
+  jobTranscribe: (a: { projectId: string; mediaId: string; title: string; sourcePath: string; duration: number; language: string; modelId: string }) =>
+    invoke<string>("job_transcribe", a),
+  transcriptLoad: (projectId: string, mediaId: string) => invoke<Transcript | null>("transcript_load", { projectId, mediaId }),
+  transcriptSave: (projectId: string, transcript: Transcript) => invoke<void>("transcript_save", { projectId, transcript }),
+  jobHighlights: (a: { projectId: string; mediaId: string; title: string; options: { minDuration: number; maxDuration: number; count: number; language: string }; ai: AiConfig }) =>
+    invoke<string>("job_highlights", a),
+  jobSearchMoment: (a: { projectId: string; mediaId: string; query: string; duration: number; defaultRange: [number, number]; ai: AiConfig }) =>
+    invoke<string>("job_search_moment", a),
+  jobClipTexts: (a: { projectId: string; clipId: string; title: string; text: string; language: string; ai: AiConfig }) => invoke<string>("job_clip_texts", a),
+  llmUnload: () => invoke<void>("llm_unload"),
+  secretSet: (key: string) => invoke<void>("secret_set", { key }),
+  secretExists: () => invoke<boolean>("secret_exists"),
+  secretDelete: () => invoke<void>("secret_delete"),
+  aiTest: (ai: AiConfig) => invoke<string>("ai_test", { ai }),
+  saveTextFile: (path: string, content: string) => invoke<void>("save_text_file", { path, content }),
+
   jobsList: () => invoke<JobInfo[]>("jobs_list"),
   jobPause: (id: string) => invoke<void>("job_pause", { id }),
   jobResume: (id: string) => invoke<void>("job_resume", { id }),
@@ -61,8 +89,12 @@ export function fileUrl(path: string | null | undefined): string | undefined {
   return path ? convertFileSrc(path) : undefined;
 }
 
+const FDA = "NEED_FULL_DISK_ACCESS: ";
+
 export function errorText(e: unknown): string {
-  if (typeof e === "string") return e;
-  if (e instanceof Error) return e.message;
-  return JSON.stringify(e);
+  const t = typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+  return t.replace(FDA, "");
 }
+
+/** The error means macOS must grant Full Disk Access (Safari login). */
+export const needsFullDiskAccess = (e: unknown) => (typeof e === "string" ? e : String((e as any)?.message ?? e)).includes(FDA);
